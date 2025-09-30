@@ -14,13 +14,12 @@ CORS(app)
 # Он будет ждать запросы от вашего сайта по адресу /api/create-payment
 @app.route('/api/create-payment', methods=['POST'])
 def create_payment_endpoint():
-    # 1. Безопасно получаем секретные ключи (мы настроим их на шаге 5)
-    # Это самый важный момент! Ключи не хранятся в коде.
+    # 1. Безопасно получаем секретные ключи
     try:
         Configuration.account_id = os.environ.get('YOOKASSA_SHOP_ID')
         Configuration.secret_key = os.environ.get('YOOKASSA_SECRET_KEY')
         EMAIL_ADDRESS = os.environ.get('EMAIL_ADDRESS')
-        EMAIL_PASSWORD = os.environ.get('EMAIL_PASSWORD') # Пароль для приложений
+        EMAIL_PASSWORD = os.environ.get('EMAIL_PASSWORD')
     except Exception as e:
         print(f"Ошибка чтения секретных ключей: {e}")
         return jsonify({"error": "Ошибка конфигурации сервера"}), 500
@@ -28,18 +27,37 @@ def create_payment_endpoint():
     # 2. Получаем данные о заказе, которые прислал сайт
     order_data = request.json
     print(f"Получены данные: {order_data}")
-
+    
     # 3. Создаем платеж в ЮKassa
     try:
         payment = Payment.create({
             "amount": { "value": "690.00", "currency": "RUB" },
             "confirmation": {
                 "type": "redirect",
-                # Пользователь вернется на эту страницу после успешной оплаты
-                "return_url": "[https://enot-art.ru/success](https://enot-art.ru/success)" 
+                "return_url": "https://enot-art.ru/success" 
             },
             "capture": True,
-            "description": f"Раскраска «{order_data['theme']}» для {order_data['childName']}"
+            "description": f"Раскраска «{order_data['theme']}» для {order_data['childName']}",
+            # --- ДОБАВЛЕН БЛОК ДЛЯ ЧЕКА (54-ФЗ) ---
+            "receipt": {
+                "customer": {
+                    "email": order_data['email']
+                },
+                "items": [
+                    {
+                        "description": f"Комплект раскрасок «{order_data['theme']}»",
+                        "quantity": "1.00",
+                        "amount": {
+                            "value": "690.00",
+                            "currency": "RUB"
+                        },
+                        "vat_code": "1", # 1 = Без НДС
+                        "payment_mode": "full_prepayment",
+                        "payment_subject": "intellectual_activity"
+                    }
+                ]
+            }
+            # --- КОНЕЦ БЛОКА ДЛЯ ЧЕКА ---
         })
         confirmation_url = payment.confirmation.confirmation_url
     except Exception as e:
@@ -56,8 +74,6 @@ def create_payment_endpoint():
         Yandex ClientID: {order_data['yandexClientID']}
         """
         msg = f"Subject: {subject}\n\n{body}"
-
-        # Подключаемся к почтовому серверу Яндекса
         with smtplib.SMTP_SSL('smtp.yandex.ru', 465) as server:
             server.login(EMAIL_ADDRESS, EMAIL_PASSWORD)
             server.sendmail(EMAIL_ADDRESS, 'timchenko-mv@yandex.ru', msg.encode('UTF-8'))
@@ -65,8 +81,6 @@ def create_payment_endpoint():
             
     except Exception as e:
         print(f"Критическая ошибка отправки письма: {e}")
-        # Важно: даже если письмо не ушло, мы все равно должны отдать ссылку на оплату.
-        # Оплата важнее, чем уведомление.
 
     # 5. Отправляем ссылку на оплату обратно на сайт
     return jsonify({"confirmationUrl": confirmation_url})
